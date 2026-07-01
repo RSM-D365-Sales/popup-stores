@@ -45,31 +45,46 @@ const PopupInventoryContext = createContext<PopupInventoryContextValue | null>(
   null,
 )
 
-/** Apply session sales to a base+stocked line set (lower on-hand, raise sold). */
-function applySales(
+/**
+ * Apply session sales and returns to a base+stocked line set. Sales lower
+ * on-hand and raise sold; returns lower on-hand and raise returned.
+ */
+function applyOverlays(
   lines: PopupInventoryLine[],
   sales: Sale[],
+  returnsForEvent: Record<string, number>,
 ): PopupInventoryLine[] {
-  if (sales.length === 0) return lines
   const soldByItem = new Map<string, number>()
   for (const s of sales)
     soldByItem.set(s.itemNumber, (soldByItem.get(s.itemNumber) ?? 0) + s.units)
   return lines.map((l) => {
-    const extra = soldByItem.get(l.itemNumber) ?? 0
-    if (extra <= 0) return l
-    const move = Math.min(extra, l.unitsOnHand)
+    const extraSold = soldByItem.get(l.itemNumber) ?? 0
+    const extraReturned = returnsForEvent[l.itemNumber] ?? 0
+    if (extraSold <= 0 && extraReturned <= 0) return l
+    let onHand = l.unitsOnHand
+    const moveSold = Math.min(extraSold, onHand)
+    onHand -= moveSold
+    const moveReturned = Math.min(extraReturned, onHand)
+    onHand -= moveReturned
     return {
       ...l,
-      unitsOnHand: l.unitsOnHand - move,
-      unitsSold: l.unitsSold + move,
+      unitsOnHand: onHand,
+      unitsSold: l.unitsSold + moveSold,
+      unitsReturned: l.unitsReturned + moveReturned,
     }
   })
 }
 
 export function PopupInventoryProvider({ children }: { children: ReactNode }) {
   const { service, config } = useConfig()
-  const { customEvents, stockedLines, sales: newSales, statusOverrides, allocationEdits } =
-    useTransfers()
+  const {
+    customEvents,
+    stockedLines,
+    sales: newSales,
+    statusOverrides,
+    allocationEdits,
+    returns,
+  } = useTransfers()
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -146,11 +161,12 @@ export function PopupInventoryProvider({ children }: { children: ReactNode }) {
       const stocked = stockedLines[e.id] ?? []
       const combined = [...base, ...stocked]
       const eventNewSales = newSales.filter((s) => s.eventId === e.id)
+      const returnsForEvent = returns[e.id] ?? {}
       const edit = allocationEdits[e.id]
 
       if (edit) {
-        // Total sold per style = baseline sold + session sales; on-hand and sold
-        // are recomputed against the (manually adjusted) allocated quantity.
+        // Total sold/returned per style; on-hand, sold, and returned are
+        // recomputed against the (manually adjusted) allocated quantity.
         const soldByItem = new Map<string, number>()
         for (const l of combined)
           soldByItem.set(l.itemNumber, (soldByItem.get(l.itemNumber) ?? 0) + l.unitsSold)
@@ -158,10 +174,16 @@ export function PopupInventoryProvider({ children }: { children: ReactNode }) {
           soldByItem.set(s.itemNumber, (soldByItem.get(s.itemNumber) ?? 0) + s.units)
 
         map[e.id] = edit
-          .filter((ov) => ov.plannedUnits > 0 || (soldByItem.get(ov.itemNumber) ?? 0) > 0)
+          .filter(
+            (ov) =>
+              ov.plannedUnits > 0 ||
+              (soldByItem.get(ov.itemNumber) ?? 0) > 0 ||
+              (returnsForEvent[ov.itemNumber] ?? 0) > 0,
+          )
           .map((ov) => {
-            const totalSold = soldByItem.get(ov.itemNumber) ?? 0
-            const sold = Math.min(ov.plannedUnits, totalSold)
+            const A = ov.plannedUnits
+            const sold = Math.min(A, soldByItem.get(ov.itemNumber) ?? 0)
+            const returned = Math.min(A - sold, returnsForEvent[ov.itemNumber] ?? 0)
             return {
               id: `${e.id}-${ov.itemNumber}`,
               eventId: e.id,
@@ -172,16 +194,17 @@ export function PopupInventoryProvider({ children }: { children: ReactNode }) {
               variant: ov.variant,
               unitCost: ov.unitCost,
               retailPrice: ov.retailPrice,
-              unitsOnHand: Math.max(0, ov.plannedUnits - sold),
+              unitsOnHand: Math.max(0, A - sold - returned),
               unitsSold: sold,
+              unitsReturned: returned,
             }
           })
       } else {
-        map[e.id] = applySales(combined, eventNewSales)
+        map[e.id] = applyOverlays(combined, eventNewSales, returnsForEvent)
       }
     }
     return map
-  }, [events, baseInventory, stockedLines, newSales, allocationEdits])
+  }, [events, baseInventory, stockedLines, newSales, allocationEdits, returns])
 
   const salesMap = useMemo<Record<string, Sale[]>>(() => {
     const map: Record<string, Sale[]> = {}
@@ -227,7 +250,7 @@ export function PopupInventoryProvider({ children }: { children: ReactNode }) {
         // Derive editable allocation lines from the current effective inventory.
         return (inventoryMap[id] ?? []).map((l) => {
           const c = dcCatalog.find((x) => x.itemNumber === l.itemNumber)
-          const allocated = l.unitsOnHand + l.unitsSold
+          const allocated = l.unitsOnHand + l.unitsSold + l.unitsReturned
           return {
             id: `${id}-${l.itemNumber}`,
             eventId: id,

@@ -206,8 +206,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         } else if (card.kind === 'return') {
           const event = eventById(card.eventId)
           if (!event) throw new Error('Event not found.')
-          const lines = inventoryFor(card.eventId).filter((l) => l.unitsOnHand > 0)
-          const order = await returnRemaining(event, lines)
+          const removals = inventoryFor(card.eventId)
+            .filter((l) => l.unitsOnHand > 0)
+            .map((line) => ({ line, units: line.unitsOnHand }))
+          const order = await returnRemaining(event, removals, { full: true })
           patchMessage(messageId, {
             card: { ...card, status: 'created', transferOrderNumber: order.id },
           })

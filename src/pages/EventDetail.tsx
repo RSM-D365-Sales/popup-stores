@@ -21,6 +21,7 @@ import { MetricToggle } from '../components/ui/MetricToggle'
 import { PopupInventoryTable } from '../components/PopupInventoryTable'
 import { AllocationGrid } from '../components/AllocationGrid'
 import { SaleDialog } from '../components/SaleDialog'
+import { ReturnDialog } from '../components/ReturnDialog'
 import { ShippingLabels } from '../components/ShippingLabels'
 import { BrandLogo, type Brand } from '../components/BrandLogo'
 import { CATEGORY_COLORS, StackedBar } from '../components/charts/StackedBar'
@@ -37,16 +38,15 @@ export function EventDetailPage() {
   const navigate = useNavigate()
   const { loading, eventById, hostById, metricsFor, inventoryFor, salesFor, allocationFor, dcCatalog } =
     usePopups()
-  const { returnRemaining, setEventStatus, allocationEdits, setAllocationEdit, clearAllocationEdit } =
+  const { setEventStatus, allocationEdits, setAllocationEdit, clearAllocationEdit } =
     useTransfers()
   const { config } = useConfig()
   const [tab, setTab] = useState<Tab>('dashboard')
   const [metric, setMetric] = useState<Metric>('value')
   const [adjusting, setAdjusting] = useState(false)
   const [showSale, setShowSale] = useState(false)
+  const [showReturn, setShowReturn] = useState(false)
   const [banner, setBanner] = useState<string | null>(null)
-  const [confirmReturn, setConfirmReturn] = useState(false)
-  const [returning, setReturning] = useState(false)
 
   const event = eventById(eventId)
   const m = metricsFor(eventId)
@@ -65,7 +65,8 @@ export function EventDetailPage() {
   const progress = runProgress(event.startDate, event.endDate, AS_OF)
 
   const canSell = event.status === 'live'
-  const canReturn = (event.status === 'live' || event.status === 'closing') && m.onHandUnits > 0
+  const canReturn =
+    m.onHandUnits > 0 && event.status !== 'closed' && event.status !== 'planning'
   const canOpen = event.status === 'stocking'
   const canAdjust = event.status !== 'closed'
   const hasOverride = !!allocationEdits[event.id]
@@ -81,23 +82,6 @@ export function EventDetailPage() {
     seed: seedFromString(event.id),
     dateLabel: dateLong(event.startDate),
   })
-
-  async function doReturn() {
-    if (!event || !m) return
-    setReturning(true)
-    try {
-      const remaining = inventoryFor(event.id).filter((l) => l.unitsOnHand > 0)
-      const order = await returnRemaining(event, remaining)
-      setBanner(
-        `Return transfer ${order.id} created — ${units(order.totalUnits)} units heading back to the DC. Track it in Transfers.`,
-      )
-      setConfirmReturn(false)
-    } catch (e) {
-      setBanner(e instanceof Error ? e.message : 'Failed to create the return transfer.')
-    } finally {
-      setReturning(false)
-    }
-  }
 
   return (
     <div className="page">
@@ -155,32 +139,15 @@ export function EventDetailPage() {
             Open popup (go live)
           </button>
         )}
-        {canReturn && !confirmReturn && (
-          <button className="btn" onClick={() => setConfirmReturn(true)}>
-            Draft return
+        {canReturn && (
+          <button className="btn" onClick={() => setShowReturn(true)}>
+            Return to DC
           </button>
         )}
         <Link to="/transfers" className="btn btn--ghost">
           View transfers
         </Link>
       </div>
-
-      {confirmReturn && (
-        <div className="notice notice--warn">
-          <strong>Return remaining stock?</strong> This creates a return transfer of{' '}
-          <strong className="numeric">{units(m.onHandUnits)}</strong> units (
-          {money(m.onHandCost)} at cost) from {event.name} back to{' '}
-          {config.connection.mainDcName}, and moves the event to closing.
-          <div className="reset-data__actions">
-            <button className="btn btn--sm btn--accent" disabled={returning} onClick={doReturn}>
-              {returning ? 'Creating…' : 'Confirm & create return transfer'}
-            </button>
-            <button className="btn btn--ghost btn--sm" onClick={() => setConfirmReturn(false)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Tabs */}
       <div className="tabs">
@@ -266,6 +233,11 @@ export function EventDetailPage() {
                     Record sale
                   </button>
                 )}
+                {!adjusting && canReturn && (
+                  <button className="btn btn--sm" onClick={() => setShowReturn(true)}>
+                    Return to DC
+                  </button>
+                )}
               </div>
             </div>
 
@@ -328,6 +300,21 @@ export function EventDetailPage() {
           onRecorded={(s) => {
             setBanner(`Recorded ${units(s.units)} × ${s.styleName} for ${money(s.saleValue)}.`)
             setTab('dashboard')
+          }}
+        />
+      )}
+
+      {showReturn && (
+        <ReturnDialog
+          event={event}
+          lines={lines}
+          onClose={() => setShowReturn(false)}
+          onReturned={(order, full) => {
+            setBanner(
+              `Return transfer ${order.id} created — ${units(order.totalUnits)} units heading back to the DC${
+                full ? ' (full return; popup closing)' : ''
+              }. Track it in Transfers.`,
+            )
           }}
         />
       )}

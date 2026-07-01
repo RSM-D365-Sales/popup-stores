@@ -6,9 +6,9 @@ import type {
   Sale,
 } from '../models/types'
 
-/** Total units that were in the popup for a line (on-hand + already sold). */
+/** Total units stocked into the popup for a line (on-hand + sold + returned). */
 export function lineAllocated(line: PopupInventoryLine): number {
-  return line.unitsOnHand + line.unitsSold
+  return line.unitsOnHand + line.unitsSold + line.unitsReturned
 }
 
 export interface StyleAggregate {
@@ -54,6 +54,8 @@ export interface EventMetrics {
   onHandUnits: number
   onHandCost: number
   onHandRetail: number
+  // Sent back to the DC
+  returnedUnits: number
   // Sold
   soldUnits: number
   revenue: number // Σ saleValue
@@ -100,6 +102,7 @@ export function buildEventMetrics(
   let onHandCost = 0
   let onHandRetail = 0
   let soldUnits = 0
+  let returnedUnits = 0
 
   for (const l of inventory) {
     const allocated = lineAllocated(l)
@@ -110,6 +113,7 @@ export function buildEventMetrics(
     onHandCost += l.unitsOnHand * l.unitCost
     onHandRetail += l.unitsOnHand * l.retailPrice
     soldUnits += l.unitsSold
+    returnedUnits += l.unitsReturned
 
     const cat = categoryMap.get(l.category) ?? {
       category: l.category,
@@ -200,6 +204,7 @@ export function buildEventMetrics(
     onHandUnits,
     onHandCost,
     onHandRetail,
+    returnedUnits,
     soldUnits,
     revenue,
     cogs,

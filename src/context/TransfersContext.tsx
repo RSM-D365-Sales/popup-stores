@@ -41,6 +41,11 @@ interface PersistedOps {
    * are recomputed against it. Set from the Inventory tab's Adjust mode.
    */
   allocationEdits: Record<string, AllocationLine[]>
+  /**
+   * Units returned to the DC per event per style, accumulated across return
+   * transfers. Overlaid to draw down popup on-hand.
+   */
+  returns: Record<string, Record<string, number>>
 }
 
 const EMPTY: PersistedOps = {
@@ -50,6 +55,13 @@ const EMPTY: PersistedOps = {
   sales: [],
   statusOverrides: {},
   allocationEdits: {},
+  returns: {},
+}
+
+/** One line's worth of a return: the popup line and how many units go back. */
+export interface ReturnRemoval {
+  line: PopupInventoryLine
+  units: number
 }
 
 interface RecordSaleInput {
@@ -71,6 +83,7 @@ interface TransfersContextValue {
   sales: Sale[]
   statusOverrides: Record<string, PopupStatus>
   allocationEdits: Record<string, AllocationLine[]>
+  returns: Record<string, Record<string, number>>
   /** Register a runtime-created event (status: planning). */
   addEvent: (event: PopupEvent) => void
   /** Reserve at the DC + create the outbound transfer; stock the popup. */
@@ -80,10 +93,11 @@ interface TransfersContextValue {
   ) => Promise<TransferOrder>
   /** Record a single sale out of a popup. */
   recordSale: (input: RecordSaleInput) => Sale
-  /** Draft the return of remaining stock; create the return transfer. */
+  /** Create a return transfer popup → DC for the given per-line quantities. */
   returnRemaining: (
     event: PopupEvent,
-    lines: PopupInventoryLine[],
+    removals: ReturnRemoval[],
+    opts?: { full?: boolean },
   ) => Promise<TransferOrder>
   /** Advance a transfer one step along the lifecycle. */
   advanceStatus: (id: string) => void
@@ -118,7 +132,9 @@ function statusAfterReceipt(
 ): Record<string, PopupStatus> {
   if (order.direction === 'outbound')
     return { ...overrides, [order.eventId]: 'live' }
-  return { ...overrides, [order.eventId]: 'closed' }
+  // A return only closes the popup when it clears the last of the stock.
+  if (order.closesEvent) return { ...overrides, [order.eventId]: 'closed' }
+  return overrides
 }
 
 export function TransfersProvider({ children }: { children: ReactNode }) {
@@ -160,6 +176,7 @@ export function TransfersProvider({ children }: { children: ReactNode }) {
           retailPrice: l.retailPrice,
           unitsOnHand: l.plannedUnits,
           unitsSold: 0,
+          unitsReturned: 0,
         }))
       const order: TransferOrder = {
         id: result.transferOrderNumber,
@@ -219,9 +236,17 @@ export function TransfersProvider({ children }: { children: ReactNode }) {
   const returnRemaining = useCallback(
     async (
       event: PopupEvent,
-      lines: PopupInventoryLine[],
+      removals: ReturnRemoval[],
+      opts?: { full?: boolean },
     ): Promise<TransferOrder> => {
-      const result = await service.returnRemaining({ event, lines })
+      const picked = removals.filter((r) => r.units > 0)
+      // Feed the service line-shaped records where on-hand = the quantity to send.
+      const svcLines: PopupInventoryLine[] = picked.map((r) => ({
+        ...r.line,
+        unitsOnHand: r.units,
+      }))
+      const result = await service.returnRemaining({ event, lines: svcLines })
+      const full = opts?.full ?? false
       const order: TransferOrder = {
         id: result.transferOrderNumber,
         direction: 'return',
@@ -235,16 +260,26 @@ export function TransfersProvider({ children }: { children: ReactNode }) {
         cartons: cartonCount(result.totalUnits),
         status: 'created',
         createdAtIso: result.createdAtIso,
+        closesEvent: full,
         live: result.live,
       }
       setState((s) => {
         let id = order.id
         const taken = new Set(s.transfers.map((t) => t.id))
         for (let n = 2; taken.has(id); n++) id = `${order.id}-${n}`
+        // Accumulate the returned quantities to draw down popup on-hand.
+        const evReturns = { ...(s.returns[event.id] ?? {}) }
+        for (const r of picked)
+          evReturns[r.line.itemNumber] = (evReturns[r.line.itemNumber] ?? 0) + r.units
+        // A full return moves the event to closing; a partial keeps its status.
+        const statusOverrides = full
+          ? { ...s.statusOverrides, [event.id]: 'closing' as PopupStatus }
+          : s.statusOverrides
         return {
           ...s,
           transfers: [{ ...order, id }, ...s.transfers],
-          statusOverrides: { ...s.statusOverrides, [event.id]: 'closing' },
+          returns: { ...s.returns, [event.id]: evReturns },
+          statusOverrides,
         }
       })
       return order
@@ -326,6 +361,7 @@ export function TransfersProvider({ children }: { children: ReactNode }) {
       sales: state.sales,
       statusOverrides: state.statusOverrides,
       allocationEdits: state.allocationEdits,
+      returns: state.returns,
       addEvent,
       reserveAndStock,
       recordSale,

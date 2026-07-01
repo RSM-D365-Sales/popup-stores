@@ -13,6 +13,7 @@ interface Props {
 export function PopupInventoryTable({ lines }: Props) {
   const [sort, setSort] = useState<SortKey>('sold')
   const [dir, setDir] = useState<1 | -1>(-1)
+  const hasReturns = useMemo(() => lines.some((l) => l.unitsReturned > 0), [lines])
 
   const sorted = useMemo(() => {
     const st = (l: PopupInventoryLine) => {
@@ -75,6 +76,7 @@ export function PopupInventoryTable({ lines }: Props) {
             <th onClick={() => toggleSort('sold')} className="th-sort th-right">
               Sold{indicator('sold')}
             </th>
+            {hasReturns && <th className="th-right">Returned</th>}
             <th onClick={() => toggleSort('onhand')} className="th-sort th-right">
               On-hand{indicator('onhand')}
             </th>
@@ -106,6 +108,11 @@ export function PopupInventoryTable({ lines }: Props) {
                 <td className="muted">{l.season}</td>
                 <td className="td-right numeric muted">{units(alloc)}</td>
                 <td className="td-right numeric">{units(l.unitsSold)}</td>
+                {hasReturns && (
+                  <td className="td-right numeric muted">
+                    {l.unitsReturned > 0 ? units(l.unitsReturned) : '—'}
+                  </td>
+                )}
                 <td className="td-right numeric">{units(l.unitsOnHand)}</td>
                 <td className="td-right numeric">
                   <span className="sellthrough">

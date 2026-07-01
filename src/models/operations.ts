@@ -45,6 +45,8 @@ export interface TransferOrder {
   status: TransferStatus
   createdAtIso: string
   receivedAtIso?: string
+  /** For a return: true when it clears the popup (moves the event to closed). */
+  closesEvent?: boolean
   /** True when produced by the live D365 connector vs. the mock. */
   live: boolean
 }

@@ -279,6 +279,7 @@ function buildEventData(event: PopupEvent, plan: EventPlan): EventData {
       retailPrice: style.retailPrice,
       unitsOnHand: onHand,
       unitsSold: soldUnits,
+      unitsReturned: 0,
     })
 
     // Break the style's sold units into individual transactions (1–4 units per

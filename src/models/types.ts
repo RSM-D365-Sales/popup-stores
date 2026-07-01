@@ -132,8 +132,9 @@ export interface PopupInventoryLine {
   variant?: string
   unitCost: number
   retailPrice: number
-  unitsOnHand: number // decremented by sales, source for the return
+  unitsOnHand: number // decremented by sales and returns
   unitsSold: number
+  unitsReturned: number // units sent back to the DC via a return transfer
 }
 
 /** Whether a sale went to a first-time or a returning shopper. */

@@ -2380,3 +2380,8 @@
     align-items: stretch;
   }
 }
+
+/* Wider modal for the return-to-DC line picker. */
+.modal--wide {
+  width: min(680px, 100%);
+}
